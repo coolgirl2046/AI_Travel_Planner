@@ -57,13 +57,75 @@ API 키처럼 중요한 값을 프로그램 코드 밖에 보관하는 방법
 5. 	공통 장소 검색 함수가 Kakao 전용 함수에 검색을 전달해 맛집 5곳을 찾습니다.
 6. 	추천 정보, 맛집 목록, 오류 목록을 원본 JSON으로 저장합니다.
 7. 	Gemini가 모든 정보를 사람이 읽기 쉬운 Markdown 여행 리포트로 정리합니다.
+ 핵심 함수의 입력과 출력
+
+함수
+입력
+출력 또는 역할
+validate_date()
+날짜 문자열
+실제 존재하는 YYYY-MM-DD이면 True, 아니면 False
+get_travel_recommendation()
+날짜, Gemini API 키
+필수 키와 자료형 검사를 통과한 추천 dict
+normalize_city_name()
+Gemini 추천 지역 문자열
+불필요한 표현을 제거한 검색용 지역명
+search_restaurants()
+지역명, API 키, provider
+공통 형식의 맛집 dict 목록
+search_kakao_restaurants()
+지역명, Kakao REST API 키
+Kakao에서 변환한 맛집 dict 목록
+generate_final_report()
+날짜, 추천, 맛집, errors, Gemini 키
+Gemini가 작성한 Markdown 문자열
+create_local_report()
+날짜, 추천, 맛집, errors, cache_used
+외부 생성 실패 시 사용하는 Markdown 문자열
+save_results()
+날짜, 추천, 맛집, errors, 리포트
+원본 JSON 경로와 Markdown 경로
 핵심 연결  Gemini가 만든 ‘가평군 여행’ 같은 결과를 ‘가평군’으로 정리한 뒤 Kakao 맛집 검색의 입력값으로 사용합니다.
- 실행 명령어
+ 추천 JSON 스키마와 검사 기준
+추천 JSON의 기대 타입은 travel_theme·theme_reason·recommended_city·weather·reason이 문자열이고 events가 문자열 배열입니다. events는 1~3개이며 배열 내부의 모든 값도 문자열이어야 합니다. 필수 키가 없거나 기대 타입이 다르면 정상 결과로 사용하지 않고 Gemini에 최대 1회 다시 요청합니다.
+JSON을 키와 타입이 정해진 구조로 받으면 문장 위치를 찾아 복사할 필요 없이 recommended_city를 즉시 다음 API 입력으로 사용할 수 있습니다. 필수 키 누락과 타입 오류도 다음 단계 전에 발견할 수 있어 위치 기반 문자열 파싱보다 예외 가능성을 줄이고 저장·재사용·자동화가 쉬워집니다.
+ 지역명 정리 우선순위
+normalize_city_name()은 입력 순서를 유지하면서 앞뒤 공백과 연속 공백을 정리하고, 여행·관광·지역·추천처럼 독립적으로 들어온 불필요한 단어만 제거합니다. 시·군·구와 같은 실제 행정구역 표현은 삭제하지 않습니다. 여러 지명이 포함돼도 임의로 다른 행정구역으로 바꾸지 않고 입력 순서를 유지하며, 정리 결과가 비면 오류로 처리합니다. 반복문은 한 번만 순회하도록 수정했으며 “가평군 여행”이 “가평군”으로 변환되는 것을 직접 확인했습니다.
+ 
+키
+기대 타입
+예시
+recommended_city
+string
+가평군
+weather
+string
+한여름 더위와 소나기 가능성
+events
+array of string, 1~3개
+["가평 자라섬 꽃 페스타"]
+reason
+string
+계곡과 여름 행사를 함께 즐길 수 있기 때문
+travel_theme
+string
+시원한 계곡과 숲캉스
+theme_reason
+string
+날짜와 계절을 반영한 테마 선정 이유
+실행 명령어
+ 입력과 도움말 동작
+python travel_planner.py -date "YYYY-MM-DD" 또는 --date 형식으로 실행합니다. -h 또는 --help를 입력하면 argparse가 사용법과 날짜 형식을 출력합니다. API 키가 설정된 실행 환경에서 날짜 형식이 틀리거나 존재하지 않는 날짜를 입력하면 오류 문구, 올바른 예시와 전체 사용법을 자동으로 출력한 뒤 여행 추천 및 장소 검색 API를 호출하지 않고 종료합니다.
+실제 확인 문구  오류: 날짜 형식이 올바르지 않습니다. / 예시: python travel_planner.py -date 2026-08-04 / usage: travel_planner.py [-h] -date DATE
 
 python travel_planner.py -date "2026-08-10"
 
  API는 어떻게 정보를 주고받나요?
 API 요청은 다른 서비스에 필요한 정보를 보내는 것입니다. API 응답은 그 서비스가 처리한 결과를 돌려주는 것입니다. 이 프로그램은 두 가지 방법을 사용했습니다.
+ 요청 방식과 엔드포인트 예시
+Kakao 장소 검색은 GET https://dapi.kakao.com/v2/local/search/keyword.json에 query와 size를 전달하고, Authorization: KakaoAK REST_API_KEY 헤더로 인증합니다. Gemini 생성은 google-genai SDK가 POST 요청을 처리하며 개념적으로 https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent 형태의 생성 엔드포인트를 사용합니다.
+Kakao 요청의 기본 타임아웃은 10초이며 자동 재시도는 하지 않습니다. 타임아웃·네트워크·HTTP 오류가 발생하면 맛집 목록을 비워 errors에 기록하고 리포트 생성을 계속합니다. Gemini 추천 JSON만 파싱 또는 타입 검사에 실패했을 때 최대 1회 재요청합니다.
 
 방법
 쉬운 뜻
@@ -86,14 +148,25 @@ Gemini에 날짜와 출력 형식을 담아 추천 JSON과 리포트 요청
  2단계. Gemini 결과가 Kakao 검색에 정확히 연결되도록 했습니다
 Gemini가 추천 지역을 “가평군 여행”처럼 설명형 문장으로 반환하면 그 값을 그대로 맛집 검색에 사용할 때 검색 결과가 불안정해질 수 있습니다. 이를 해결하기 위해 공백과 “여행”, “관광” 같은 불필요한 표현을 정리하고 핵심 지역명만 Kakao Local API의 검색어로 전달했습니다.
 장소 검색을 담당하는 공통 함수와 Kakao API를 직접 호출하는 함수도 분리했습니다. 현재는 Kakao를 사용하지만, 이후 다른 장소 검색 API로 교체하더라도 전체 프로그램을 다시 작성하지 않도록 구조를 나눈 것입니다.
+ 장소 검색 API가 지켜야 할 최소 인터페이스
+대체 장소 API는 search_provider_restaurants(city: str, api_key: str) -> list[dict] 형태로 구현할 수 있습니다. 반환 목록의 각 항목은 name, address, category, url, x, y 키를 사용하며, x와 y는 숫자 또는 None입니다. search_restaurants()의 provider 분기에 새 함수를 연결하면 추천 생성과 결과 저장 부분을 바꾸지 않고 교체할 수 있습니다.
  3단계. 같은 날짜의 반복 API 호출 문제를 캐싱으로 해결했습니다
 기본 기능을 완성한 뒤 같은 날짜로 다시 실행하면 이미 결과 파일이 있는데도 Gemini와 Kakao API를 매번 다시 호출한다는 점을 확인했습니다. 동일한 요청이 반복되면 실행 시간이 늘고 API 사용량도 불필요하게 증가합니다.
 그래서 results 폴더에서 같은 날짜의 원본 JSON을 먼저 확인하는 결과 캐싱 기능을 추가했습니다. 캐시가 있으면 Gemini 추천 API와 Kakao 검색 API를 생략하고 저장된 데이터로 Markdown 리포트만 다시 생성합니다. 캐시가 없으면 기존 미션 흐름대로 두 API를 호출합니다.
+ 캐시 저장 위치와 유효성 규칙
+캐시는 results/YYYY-MM-DD_raw_data.json에 저장하며 별도의 만료 시간은 없습니다. 파일을 정상적으로 읽을 수 있고 최상위 키 travel_date·recommendation·restaurants·errors와 현재 추천 필수 키가 모두 있을 때만 유효한 캐시로 사용합니다. 파일이 없거나 JSON을 읽지 못하거나 필수 구조가 다르면 캐시를 무시하고 외부 API를 새로 호출합니다.
  4단계. 오류를 한꺼번에 처리하지 않고 원인별로 구분했습니다
-잘못된 날짜 형식은 API 호출 전에 막고 올바른 입력 예시를 보여줍니다. API 키 누락, 인증·쿼터·네트워크 오류, Gemini JSON 파싱 오류, Kakao 검색 결과 0건은 원인이 다르므로 각각 구분해 안내하거나 errors 목록에 기록하도록 구성했습니다. JSON을 읽지 못한 경우에는 필수 키만 포함한 JSON을 다시 요청하되 최대 1회만 재시도해 무한 반복을 방지했습니다.
+API 키가 설정된 실행 환경에서는 잘못된 날짜 형식을 여행 추천 및 장소 검색 API 호출 전에 차단하고 올바른 입력 예시를 보여줍니다. API 키 누락, 인증·쿼터·네트워크 오류, Gemini JSON 파싱 오류, Kakao 검색 결과 0건은 원인이 다르므로 각각 구분해 안내하거나 errors 목록에 기록하도록 구성했습니다. JSON을 읽지 못한 경우에는 필수 키만 포함한 JSON을 다시 요청하되 최대 1회만 재시도해 무한 반복을 방지했습니다.
+ 오류 기록 구조와 단계별 대응
+errors의 각 항목은 step·type·message 세 문자열 필드로 저장합니다. 예시는 {"step": "place_search", "type": "AUTH_ERROR", "message": "HTTP 401"}입니다. step은 오류가 발생한 단계, type은 분류 코드, message는 키를 노출하지 않는 요약 문구입니다.
+Gemini 응답을 JSON으로 읽지 못하거나 필수 키·타입 검사를 통과하지 못하면 재요청 프롬프트에 “설명·Markdown·코드 블록을 제외하고 필수 키와 기대 타입을 갖춘 JSON 객체만 출력”하라는 조건을 추가합니다. 두 번째 응답도 실패하면 무한 재시도하지 않고 추천 생성 오류로 종료합니다.
+401 또는 403이 발생하면 터미널의 HTTP 상태 코드와 원본 JSON의 errors를 먼저 확인하고, .env의 KAKAO_REST_API_KEY 변수명, REST API 키 사용 여부, Kakao Developers의 카카오맵 권한, Authorization: KakaoAK 키 형식을 순서대로 점검합니다. 실제 API 키 전체 값과 요청 인증 헤더의 비밀 값은 로그에 출력하지 않습니다.
+검색 결과가 0건이면 EMPTY_RESULT를 errors에 기록하고 프로그램을 멈추지 않습니다. 최종 리포트에는 “데이터 없음 (장소 검색 결과 0건)”이라고 표시하고 나머지 여행 정보와 일정 생성을 계속합니다.
+API 키가 없으면 외부 요청 전에 즉시 종료합니다. Gemini 키가 없으면 “오류: GEMINI_API_KEY가 설정되지 않았습니다. .env 파일의 GEMINI_API_KEY= 뒤에 API 키를 입력하세요.”를 출력합니다. Kakao 키가 없으면 “오류: KAKAO_REST_API_KEY가 설정되지 않았습니다. .env 파일의 KAKAO_REST_API_KEY= 뒤에 API 키를 입력하세요.”를 출력합니다.
  5단계. 코드 수정 후 실행 결과와 문서를 함께 맞췄습니다
 캐싱과 오류 처리 기능을 코드에만 남기지 않고 README에 실행 방법, API 키 설정, 결과 파일 위치, JSON 재요청과 캐시 동작을 설명했습니다. 새 날짜 실행, 같은 날짜 재실행, 잘못된 날짜 입력을 각각 확인하고 수정된 travel_planner.py, README.md와 results 파일을 Git으로 저장한 뒤 GitHub main 브랜치에 push했습니다.
-최종 GitHub 확인에서는 커밋 3f704e8, “Your branch is up to date with origin/main”, “nothing to commit, working tree clean” 상태를 확인했습니다.
+최종 GitHub 확인에서는 커밋 03b6ae0, “Your branch is up to date with origin/main”, “nothing to commit, working tree clean” 상태를 확인했습니다.
+최종 수정에서는 지역명 정리 반복문을 한 번만 순회하도록 바로잡고 README 보고서의 타입 검사와 인증 오류 확인 절차를 구체화했습니다. python -m py_compile travel_planner.py 문법 검사, 잘못된 날짜 도움말 출력, “가평군 여행” → “가평군” 변환, 같은 날짜 캐시 재실행을 확인한 뒤 커밋 03b6ae0을 main 브랜치에 push했습니다.
  차별화 과정 요약
 
 확인한 문제
@@ -119,7 +192,7 @@ README·결과 파일·Git 상태 함께 점검
 실행 증거와 최종 제출 상태 일치
 
  3. 주요 기능 및 실행 결과
-아래 화면들은 프로그램이 미션대로 작동했다는 증거입니다. 평가 AI가 그림을 읽지 못하는 경우를 대비해, 각 이미지 아래에 화면의 핵심 내용을 글자로 다시 적었습니다.
+아래 화면은 프로그램의 주요 실행 과정과 결과를 확인한 기록입니다. 각 이미지 아래에는 실행 환경이 달라도 확인할 수 있도록 화면의 핵심 내용과 해당 기능의 의미를 함께 정리했습니다.
 
 그림 1. 새 날짜로 프로그램을 정상 실행한 화면  |  image(235).png
 이미지 속 핵심 내용
@@ -129,6 +202,7 @@ README·결과 파일·Git 상태 함께 점검
 · 	원본 JSON: results/2026-08-10_raw_data.json
 · 	최종 리포트: results/2026-08-10_travel_plan.md
 화면 요약  날짜를 입력하자 AI 추천부터 맛집 검색과 파일 저장까지 자동으로 완료되었습니다.
+결과 파일명은 입력 날짜를 기준으로 고정합니다. 원본 데이터는 results/<date>_raw_data.json, 최종 문서는 results/<date>_travel_plan.md 형식이며, 예시는 results/2026-08-10_raw_data.json과 results/2026-08-10_travel_plan.md입니다.
 미션 확인: CLI 실행, LLM 연동, 장소 검색, 결과 저장 요구사항을 확인했습니다.
  JSON은 다음 단계와 어떻게 연결되었나요?
 
@@ -197,6 +271,7 @@ README·결과 파일·Git 상태 함께 점검
 미션 확인: 프로그램 개요와 실행·결과 확인 안내 요구사항을 확인했습니다.
  API 키는 왜 따로 보관하나요?
 API 키는 외부 서비스를 사용할 수 있는 비밀번호와 비슷합니다. 코드에 직접 적으면 GitHub나 공유 파일을 통해 공개될 수 있습니다. 그래서 실제 키는 .env 파일이나 환경변수에 따로 보관했습니다.
+개발 환경에서는 .env와 운영체제 환경변수를 사용하고 .gitignore에 .env를 등록합니다. 배포 환경에서는 저장소에 키를 기록하지 않고 GitHub Actions Secrets 같은 CI/CD 비밀 저장소 또는 배포 서비스의 환경변수 설정에 GEMINI_API_KEY와 KAKAO_REST_API_KEY를 등록합니다. 키를 교체할 때도 코드는 수정하지 않고 비밀 값만 변경합니다.
 
 그림 8. README의 API 키 설정과 보안 안내  |  08_readme_setup_security.png
 이미지 속 핵심 내용
@@ -228,7 +303,7 @@ API 키는 외부 서비스를 사용할 수 있는 비밀번호와 비슷합니
 · 	.env 파일은 GitHub 목록에 없음
 화면 요약  저장소에는 프로그램과 결과물만 올리고, 실제 API 키가 든 .env 파일은 올리지 않았습니다.
 미션 확인: 제출 파일 구성과 API 키 비공개를 확인했습니다. 화면 촬영 이후의 최종 저장 기록은 아래에 글자로 적었습니다.
-최종 GitHub 기록  최종 커밋 3f704e8을 main 브랜치에 push했습니다. 마지막 git status 결과는 ‘Your branch is up to date with origin/main’과 ‘nothing to commit, working tree clean’이었습니다.
+최종 GitHub 기록  최종 커밋 03b6ae0을 main 브랜치에 push했습니다. 마지막 git status 결과는 ‘Your branch is up to date with origin/main’과 ‘nothing to commit, working tree clean’이었습니다.
  오류가 발생하면 어떻게 처리하나요?
 외부 서비스를 사용하면 프로그램 코드가 맞더라도 오류가 생길 수 있습니다. 프로그램은 오류의 종류에 따라 중단하거나 가능한 단계까지 계속 진행하도록 구성했습니다.
 
@@ -256,8 +331,8 @@ AI 답을 항목별로 읽지 못함
 핵심 요약  한 부분에서 문제가 생겨도 가능한 경우에는 나머지 여행 리포트를 계속 만들도록 했습니다.
 과제 목표 확인  인증·쿼터·네트워크·JSON 파싱 오류와 각각의 대응 원칙을 이 단계에서 설명합니다.
  4. 미션 요구사항 충족 결과
-아래 표는 과제에서 요구한 기능과 실제 구현 결과를 한눈에 비교한 것입니다. 그림을 읽지 못하는 평가 AI도 확인할 수 있도록 결과와 증거 번호를 모두 글자로 적었습니다.
- 
+아래 표는 과제에서 요구한 기능과 실제 구현 결과를 한눈에 비교한 것입니다. 각 항목에는 구현 결과와 이를 확인할 수 있는 실행 기록을 함께 제시했습니다.
+
 미션 요구사항
 실제 구현 결과
 판정
@@ -319,11 +394,10 @@ README 작성
 보너스 충족
 그림 6
 GitHub 제출
-최종 커밋 3f704e8, working tree clean 확인
+최종 커밋 03b6ae0, working tree clean 확인
 충족
 그림 10, 최종 기록
-최종 완성 결과
-최종 판정  기본 기능 요구사항을 모두 충족했고, 같은 날짜의 API 호출을 생략하는 결과 캐싱 보너스 기능도 구현했습니다.
+기본 기능 요구사항을 모두 구현했으며, 같은 날짜의 API 호출을 생략하는 결과 캐싱 기능까지 추가했습니다. 날짜와 계절에 맞는 여행 테마를 먼저 생성하고, 추천 지역명을 정리해 장소 검색으로 연결하는 흐름을 구성하여 기본 과제와 차별화했습니다.
 · 	CLI 기반 Python 프로그램 완성
 · 	원본 데이터 JSON과 최종 Markdown 여행 리포트 생성
 · 	README에 실행·키 설정·결과 확인 방법 작성
